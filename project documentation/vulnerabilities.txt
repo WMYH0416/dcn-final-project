@@ -1,0 +1,18 @@
+Assignment 8 — implementation limitations and mitigations
+
+Part 3 — host binding integrity
+The path calculation assumes that Floodlight's learned MAC-to-attachment binding
+belongs to the intended host. A false or stale binding can give Dijkstra a valid
+shortest path to the wrong port. A correct hop count therefore does not prove
+delivery to the intended machine. On a managed access network, validate host
+announcements against authenticated port or DHCP bindings and retain the prior
+binding until an unexpected move is verified.
+
+Part 4 — controller and switch capacity
+New connections to a configured virtual IP require controller processing and
+connection-specific switch entries. The admission path has no per-client quota.
+A burst of short-lived connections can consume controller time and flow-table
+space, delaying legitimate connections. A 20-second idle timeout reclaims
+inactive entries but cannot bound peak occupancy. Meter new admissions per
+access port, enforce per-client and per-VIP budgets, and monitor occupancy and
+failed rule installations before admitting more connections.

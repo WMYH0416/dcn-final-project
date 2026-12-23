@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project name="DCN-FinalProject" default="dist" basedir=".">
+  <property name="floodlight.jar" location="../floodlight-plus/target/floodlight.jar"/>
+  <property name="work" location="build"/>
+  <property name="modules" value="META-INF/services/net.floodlightcontroller.core.module.IFloodlightModule"/>
+
+  <target name="compile">
+    <available file="${floodlight.jar}" property="framework.present"/>
+    <fail unless="framework.present" message="Build Floodlight-plus first or supply -Dfloodlight.jar=/path/to/floodlight.jar (see readme.txt)."/>
+    <mkdir dir="${work}/classes"/>
+    <javac srcdir="src" destdir="${work}/classes" includeantruntime="false"
+           source="1.7" target="1.7" encoding="UTF-8" debug="true" classpath="${floodlight.jar}"/>
+  </target>
+
+  <target name="dist" depends="compile">
+    <unzip src="${floodlight.jar}" dest="${work}/framework">
+      <patternset includes="${modules}"/>
+    </unzip>
+    <!-- Keep upstream services and remove stale coursework module names from older VMs. -->
+    <copy file="${work}/framework/${modules}" tofile="${work}/classes/${modules}" overwrite="true">
+      <filterchain><linecontainsregexp negate="true"><regexp pattern="^edu\.(nyu|brown|wisc)\.cs\.sdn\.apps\."/></linecontainsregexp></filterchain>
+    </copy>
+    <echo file="${work}/classes/${modules}" append="true">
+edu.wisc.cs.sdn.apps.util.ArpServer
+edu.nyu.cs.sdn.apps.sps.ShortestPathSwitching
+edu.nyu.cs.sdn.apps.loadbalancer.LoadBalancer
+</echo>
+    <jar destfile="FloodlightWithApps.jar" duplicate="preserve">
+      <manifest><attribute name="Main-Class" value="net.floodlightcontroller.core.Main"/></manifest>
+      <fileset dir="${work}/classes"/>
+      <zipfileset src="${floodlight.jar}" excludes="META-INF/MANIFEST.MF,${modules},META-INF/*.SF,META-INF/*.RSA,META-INF/*.DSA"/>
+    </jar>
+  </target>
+
+  <target name="clean">
+    <delete dir="${work}"/>
+    <delete file="FloodlightWithApps.jar"/>
+  </target>
+</project>

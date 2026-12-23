@@ -1,0 +1,119 @@
+Assignment 8 — testing and debugging
+
+Part 2. Setup and comparison
+The instructor's Mininet_VM.ova was booted locally. The extracted project
+compiled with its stock Java 7, Ant 1.9.3 and Floodlight-plus jar. Mininet
+2.1.0 and OVS 2.0.2 negotiated OpenFlow 1.3, as required for table 0 to hand
+packets to table 1. On single,3, the course's original prebuilt controller
+returned no replies for the six ordered host pairs. With l3routing.prop all
+six replied. With loadbalancer.prop all six still replied and four independent
+HTTP connections to 10.0.100.1 returned h2, h3, h2 and h3. The neighbor cache
+contained the configured virtual MAC, 00:00:01:00:00:01.
+
+To repeat on the supplied appliance, launch the chosen controller from its
+project directory, then run with sudo from the repository root:
+    python tests/ApplianceCheck.py routing
+    python tests/ApplianceCheck.py combined
+Use the first command with l3routing.prop and the second with loadbalancer.prop.
+Stop the routing controller before starting the combined controller. Each
+check creates a fresh single-switch network and releases it on exit. To
+repeat the baseline, launch ~/openflow/FloodlightWithApps.jar with the
+original shortestPathSwitching.prop and run the same test in baseline mode.
+
+Part 3. Routes, topology events and both extra-credit features
+- In a second Linux guest with Mininet 2.3.0 and OVS 3.1.0, tested a triangle
+  with one host per switch. All six pingall pairs succeeded in each of three
+  states. Examined the actual OVS rule for h2 at s1. Its output changed from
+  port 2 to port 3 when link s1--s2 went down and returned to port 2 when the
+  link came up. The two-way probe succeeded 0.51 s after each link event in an earlier trial. The
+  final application repeated the same route changes and reached both
+  directions at the first post-change probe (0.52 s in that trial).
+  This is a sampled bound. An earlier ping during reconvergence was lost.
+- Moved h2 from s2:1 to s3:4. The switch now delivered to port 4 and the old
+  access switch forwarded toward s3. Removed the transit switch s2; s1
+  selected its surviving egress and both remaining test destinations replied.
+  After the h2 access link went down, its local and remote entries disappeared
+  while h3 remained reachable. Initial testing found that the supplied ARP
+  listener could consume a request before DeviceManager observed the move.
+  Reversing that listener dependency fixed the test.
+- On a four-switch diamond, s1 installed a two-bucket SELECT group for h4.
+  All 32 independent HTTP connections succeeded and both output counters
+  increased. Sent one UDP broadcast from h1; h2, h3 and h4 each recorded
+  one copy within three seconds.
+- Exhaustively checked directed four-switch graphs against simple-path
+  enumeration: 4,096 graphs, 65,536 ordered pairs, exact distances, path
+  counts and ECMP egress sets. Independently verified the broadcast forest
+  is acyclic and covers each reciprocal component. A parallel-edge chain
+  returned exactly 2^80 shortest paths. A recording-switch test checked
+  group creation, modification, deletion, selective cleanup and serialized
+  message lengths for multi-hop and single-hop transitions.
+
+Part 4. Load balancing
+- On separate client and backend switches, used fresh curl processes to the
+  first VIP: h2, h3, h2, h3, h2, h3. A second VIP independently returned h4
+  and h6. Two requests on a single open connection returned the same backend.
+- Dumped table 0 to inspect both directional address rewrites, the routing
+  table jump, priority and 20-second idle timeout. Eight short connections
+  produced 16 connection-specific rules. After an idle interval, zero
+  connection-specific rules remained. A still-open socket received ECONNRESET
+  on reuse after 26 seconds.
+- An early test exposed a race when an ACK already punted by OVS reached the
+  controller during rule installation. A bounded two-second handoff forwards
+  packets from that ingress using the assigned backend. Repeated the fresh
+  connection, persistent connection and genuine idle-expiry cases afterward.
+- A recording-switch callback harness verifies the two base matches and
+  fallback, VIP and ordinary ARP, both six-field matches, rewrites, timeout,
+  table jump, buffered and unbuffered first SYNs, duplicate SYN handling,
+  in-flight ACK handling, and closed-endpoint reset rules. Fifteen checks pass.
+
+Reproducing JVM diagnostics
+Build FloodlightWithApps.jar, then from the directory containing it run:
+    mkdir -p build/checks
+    javac -cp FloodlightWithApps.jar -d build/checks tests/*.java
+    java -cp build/checks:FloodlightWithApps.jar edu.nyu.cs.sdn.apps.sps.RoutingGraphCheck
+    java -cp build/checks:FloodlightWithApps.jar edu.nyu.cs.sdn.apps.sps.SwitchGroupCheck
+    java -cp build/checks:FloodlightWithApps.jar LBProtocolChecks
+The Python 3 packet drivers are in tests/mininet. REPORT.md summarizes
+the measurements from the Mininet and OVS trials.
+
+Course-appliance integration and compatibility regression
+Run from the repository root after ant clean dist:
+    sudo bash tests/mininet/run_appliance_checks.sh all /tmp/dcn-final-acceptance
+
+Dual ingress: h1 on s1 and h4 on s4 connected concurrently to 10.0.100.1:80
+using the same local port 41000. A barrier kept both sockets open across
+two HTTP requests. Each response identified its backend and the client's
+unchanged source IP and port. The two sessions selected different backends
+and retained their assignments. Both clients saw the configured virtual MAC.
+Each ingress flow dump contained a forward and reverse rewrite for its client.
+
+Diamond: on the original appliance, OVS rejected group-mod messages and
+the flow action that referenced the missing SELECT group. The initial test
+therefore had no valid s1 forwarding entry for h4. After the compatibility
+change, the actual TCP source-port classes mapped even ports to egress 2 and
+odd ports to egress 3. Breaking s1--s2 left port 3, and restoring the link
+reinstated both classes. In each stage, all 12 ordered pairs were reachable
+and 32 distinct HTTP connections completed. Physical egress captures counted
+16/16, 0/32, and 16/16 connections on ports 2/3. The broadcast sources were
+h1, h2 and h4 in successive stages. Every peer received exactly one tagged
+datagram per stage in both the official and newer switch environments.
+The same application JAR also passed the dual-ingress and dynamic diamond
+tests on OVS 3.1 using native SELECT groups. On each available branch a SYN
+capture proves actual use even when a switch lacks per-bucket statistics.
+
+Switch-join and host-event ordering
+A five-switch trial exposed missing discovery directions during startup.
+A switch can enter Floodlight's global map before its handshake clears the
+dataplane. A topology event can then populate the application's rule cache
+too early. The switchAdded callback now drops the cached state for that
+switch and reinstalls its own rules. SwitchGroupCheck recreates this order
+with the same switch object. The live host-events driver checks that the
+ARP, LLDP and BSN entries are present on all five switches and that Floodlight
+has discovered both directions of the backup chain before removing the
+transit switch. The original failover and survivor-reachability checks still
+apply after the switch is removed.
+For the original Mininet version, start the routing configuration and run
+    sudo python -u tests/mininet/appliance_events.py --output-dir /tmp/dcn-host-events --controller-port 6633
+This driver moves the switch side of the existing host interface. Its
+stage-specific files show the original and new attachment, the alternate
+egress after s2 is removed, and withdrawal of h2 while h3 stays reachable.

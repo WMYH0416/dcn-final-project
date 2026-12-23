@@ -1,0 +1,24 @@
+# Local build and test output
+/build/
+*.class
+*.jar
+*.log
+*.pcap
+*.pcapng
+__pycache__/
+*.py[cod]
+.DS_Store
+.idea/
+.vscode/
+.env
+.env.*
+
+# Local submission material
+*.pdf
+*.zip
+*.tex
+*.ova
+*.png
+*.jpg
+*.jpeg
+team-members.txt
